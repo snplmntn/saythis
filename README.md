@@ -2,9 +2,9 @@
 
 [![You type "fix this bug, and check if it's broken anywhere else too". Say this: sweep for siblings.](.github/banner.jpg)](https://saythis.dev/?ref=github)
 
-**Say This is a set of short phrases that tell a coding agent exactly what you want.** This repository holds [100 of them](#all-100-phrases), free and open source under the MIT licence. Each has its meaning, what the agent does with it, a prompt to copy, and when not to use it. They come as a list to read and as a skill for Claude Code.
+**Say This is a set of short phrases that tell a coding agent exactly what you want.** This repository holds [100 of them](#all-100-phrases), free and open source under the MIT licence. Each has its meaning, what the agent does with it, a prompt to copy, and when not to use it. They come as a list to read and as a skill for Claude Code. It also holds [three skills that help an agent decide the way you would](#three-skills-so-your-agent-can-decide).
 
-**[Practise them on real situations at saythis.dev](https://saythis.dev/?ref=github)**
+**[Practice them on real situations at saythis.dev](https://saythis.dev/?ref=github)**
 
 ## Say this instead
 
@@ -22,7 +22,7 @@
 An agent can be unsure what a phrase means. In our own test, one asked whether "shift left" meant a test or a CI check. The skill settles it, so you and your agent mean the same thing.
 
 ```bash
-npx skills add snplmntn/saythis
+npx skills add snplmntn/saythis --skill say-this
 ```
 
 ### Install without npx
@@ -43,6 +43,22 @@ Or describe what is wrong, and ask for the word:
 > It keeps saying it's done when it isn't. Which phrase fits this?
 
 You don't need the skill to use the phrases. [phrases.md](skills/say-this/phrases.md) has an example prompt for each one, to copy into any coding agent.
+
+## Three skills so your agent can decide
+
+[Lauren Tan's post](https://x.com/poteto/status/2137630422595231887) named three skills and what each is for. These are our own versions, and Lauren Tan has no part in them. They work beside [pstack](https://github.com/cursor/plugins/tree/main/pstack) or without it.
+
+| Skill | What it does | What it keeps |
+| --- | --- | --- |
+| [/design-principles](skills/design-principles/SKILL.md) | Settles a choice with rules you already agreed on, and drafts the first ones from your past decisions | `PRINCIPLES.md` |
+| [/project-goals](skills/project-goals/SKILL.md) | Says whether something is working, with today's number, a target and what must not get worse | `GOALS.md` |
+| [/empirical-research](skills/empirical-research/SKILL.md) | Checks an idea against both and the evidence, then says do it, skip it or test it | The verdict, where you keep decisions |
+
+```bash
+npx skills add snplmntn/saythis --skill design-principles project-goals empirical-research
+```
+
+Start with `/design-principles write our first ones`. [What each one is for, in plain words](https://saythis.dev/guides/lauren-tan-three-skills?ref=github).
 
 ## The ones Lauren Tan recommends
 
@@ -267,7 +283,7 @@ For the skill, you need a coding agent that reads skills. The phrases are ordina
 
 ### What is the difference between this and saythis.dev?
 
-This is the reference. The [site](https://saythis.dev/?ref=github) is where you practise: you see an agent go wrong, choose what to say, and find out what happens. It has these 100 and 960 more, and you can start free. The practice lessons and the other phrases are not in this repository.
+This is the reference. The [site](https://saythis.dev/?ref=github) is where you practice: you see an agent go wrong, choose what to say, and find out what happens. It has these 100 and 960 more, and you can start free. The practice lessons and the other phrases are not in this repository.
 
 ### Who came up with the words?
 
@@ -276,6 +292,7 @@ Many people, over many years. Each phrase's page on the site says where it comes
 ## Guides
 
 - [Lauren Tan's “learn new words” post: all 12 explained](https://saythis.dev/guides/lauren-tan-learn-new-words?ref=github)
+- [Lauren Tan's 3 skills, and our free version to install](https://saythis.dev/guides/lauren-tan-three-skills?ref=github)
 - [“Shift left”: what to tell a coding agent, and why](https://saythis.dev/guides/shift-left-coding-agent?ref=github)
 - [Claude Code prompts for review, refactoring, bugs and tests](https://saythis.dev/guides/claude-code-prompts?ref=github)
 - [UI element names: a cheat sheet by what you see](https://saythis.dev/guides/ui-element-names?ref=github)
