@@ -1,0 +1,334 @@
+/// Counts what someone types to their coding agent again and again, from the history files that
+/// Claude Code and Codex keep. It reads those two files, prints a summary, and does nothing else:
+/// no network, and no writing.
+///
+///   reader                                  the wordings typed most often
+///   reader "double check|check again" ...   for each group, how many messages use any of them
+namespace reader
+
+/// Longer messages are nearly always pasted in, or written by another agent.
+pub const MAX_MESSAGE: u64 = 1500
+/// Long tokens are keys, ids and hashes. None of them may reach the summary.
+pub const MAX_WORD: u64 = 20
+pub const MAX_WORDS: u64 = 6
+pub const LISTED: u64 = 200
+pub const SAMPLES: u64 = 8
+pub const AROUND: u64 = 10
+
+/// A break is an empty word: the end of a sentence, or something left out (a path, a paste, a key).
+pub struct Message { at: i64, words: Vec<str> }
+
+pub struct History { claude: u64, codex: u64, messages: Vec<Message> }
+
+pub struct Wording { text: str, count: u64 }
+
+@derive(Copy)
+priv struct Tally { count: u64, last: u64 }
+
+@derive(Copy)
+pub enum Source { Claude, Codex }
+
+pub fn is_filler(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "to" | "of" | "in" | "and" | "or" | "is" | "it" | "its" | "this" | "that" => true,
+        "for" | "on" | "i" | "you" | "u" | "we" | "be" | "are" | "with" | "as" | "at" | "so" | "if" => true,
+        "but" | "my" | "me" | "do" | "can" | "not" | "from" | "was" | "will" | "have" | "has" | "what" => true,
+        _ => false,
+    }
+}
+
+priv fn is_word_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128
+}
+
+priv fn push_break(mut words: Vec<str>) {
+    if words.len() > 0 && !words[words.len() - 1].is_empty() {
+        words.push("")
+    }
+}
+
+/// One run of text without spaces: "don't," is a word then a break, and a path or address is only a break.
+priv fn push_run(run: str, mut words: Vec<str>) {
+    if run.contains("/") || run.contains("@") || run.contains("_") || run.contains("\\") || run.contains("=") {
+        push_break(mut words)
+        return
+    }
+    let from: u64 = 0
+    for i in 0..=run.len() {
+        let c: u8 = if i < run.len() { run.byte(i) } else { ' ' }
+        if !is_word_byte(c) {
+            if i - from > MAX_WORD {
+                push_break(mut words)
+            } else if i > from {
+                words.push(run[from..i].clone())
+            }
+            from = i + 1
+            if c != ' ' && c != '-' {
+                push_break(mut words)
+            }
+        }
+    }
+}
+
+/// Lower case, without apostrophes, so "Don't" and "dont" are one word.
+pub fn words_of(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let plain = std.text.ascii_lower_str(text).replace("’", "").replace("'", "").replace("\n", " . ").replace("\t", " ")
+    for mark in ["—", "–", "…", "“", "”", "•", "→"] {
+        plain = plain.replace(mark, " . ")
+    }
+    // "[Pasted text #1 +30 lines]" and "[Image #1]" stand for things that were not typed.
+    for part in plain.split("[") {
+        let typed = part.clone()
+        if part.starts_with("pasted text") || part.starts_with("image") || part.starts_with("...truncated") {
+            push_break(mut words)
+            typed = match try part.find("]") {
+                .Ok(end) => part[end + 1..part.len()].clone(),
+                .Err(_) => "",
+            }
+        }
+        for run in typed.split(" ") {
+            push_run(run, mut words)
+        }
+    }
+    if words.len() > 0 && words[words.len() - 1].is_empty() {
+        let _ = words.pop() ?? ""
+    }
+    words
+}
+
+/// None for what is not a message: a command, a shell line, a paste, an empty box.
+pub fn message_of(text: str, at: i64) -> Option<Message> {
+    let typed = text.trim()
+    if typed.is_empty() || typed.len() > MAX_MESSAGE || typed.starts_with("/") || typed.starts_with("!") {
+        return .None
+    }
+    let words = words_of(typed)
+    if words.is_empty() { .None } else { .Some(Message { at, words }) }
+}
+
+priv fn line_of(line: str, source: Source) -> Option<Message> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(std.bytes.of_str(line))
+    match source {
+        .Claude => message_of(c.field("display")?.as_str()?, c.field("timestamp")?.as_i64()? / 1000),
+        .Codex => message_of(c.field("text")?.as_str()?, c.field("ts")?.as_i64()?),
+    }
+}
+
+/// A line cut short by a crash is skipped. It must not cost someone the rest of their history.
+pub fn read_lines(text: str, source: Source) -> Vec<Message> {
+    let found: Vec<Message> = []
+    for line in text.lines() {
+        let one = line_of(line, source) catch { std.json.Bad { .. } => .None }
+        if one is .Some(m) {
+            found.push(m)
+        }
+    }
+    found
+}
+
+/// Every wording of two to six words, with how many messages use it. A wording can only be
+/// common if the shorter ones inside it are, so each length only looks at what is left.
+pub fn wordings(messages: Vec<Message>, least: u64) -> Vec<Wording> {
+    let all: Vec<Wording> = []
+    let shorter: Set<str> = Set.new()
+    for n in 1..=MAX_WORDS {
+        let seen: Map<str, Tally> = Map.new()
+        for id in 0..messages.len() {
+            let words = messages[id].words.view_of()
+            for i in 0..words.len() {
+                if i + n <= words.len() {
+                    if key_at(words, i, n, shorter) is .Some(key) {
+                        let old = seen.lookup(key) ?? Tally { count: 0, last: std.u64.MAX }
+                        if old.last != id {
+                            seen.insert(key, Tally { count: old.count + 1, last: id })
+                        }
+                    }
+                }
+            }
+        }
+        let kept: Set<str> = Set.new()
+        seen.for_each { key, tally =>
+            if tally.count >= least {
+                let _ = kept.insert(key.clone())
+                let telling = key.split(" ").filter { w => !is_filler(w) }
+                if telling.len() >= 2 {
+                    all.push(Wording { text: key.clone(), count: tally.count })
+                }
+            }
+        }
+        shorter = kept
+    }
+    all
+}
+
+priv fn key_at(words: [str], i: u64, n: u64, shorter: Set<str>) -> Option<str> {
+    let head = ""
+    let tail = ""
+    for k in i..i + n {
+        if words[k].is_empty() {
+            return .None
+        }
+        if k + 1 < i + n {
+            if k > i { head.push(" ") }
+            head.push(words[k])
+        }
+        if k > i {
+            if k > i + 1 { tail.push(" ") }
+            tail.push(words[k])
+        }
+    }
+    if n == 1 {
+        return .Some(words[i].clone())
+    }
+    if !shorter.contains(head) || !shorter.contains(tail) {
+        return .None
+    }
+    head.push(" ")
+    head.push(words[i + n - 1])
+    .Some(head)
+}
+
+priv fn holds(long: str, short: str) -> bool {
+    " $long ".contains(" $short ")
+}
+
+/// The most used first. "commit and" is dropped when most of its uses are "commit and push".
+pub fn ranked(move all: Vec<Wording>, limit: u64) -> Vec<Wording> {
+    all.sort_by { a, b =>
+        match b.count.cmp(a.count) {
+            .Equal => match b.text.len().cmp(a.text.len()) {
+                .Equal => a.text.cmp(b.text),
+                o => o,
+            },
+            o => o,
+        }
+    }
+    let top: Vec<Wording> = []
+    for w in all {
+        if top.len() >= limit {
+            break
+        }
+        let covered = false
+        for t in top {
+            if (holds(t.text, w.text) || holds(w.text, t.text)) && w.count * 10 >= t.count * 7 {
+                covered = true
+            }
+        }
+        if !covered {
+            top.push(Wording { text: w.text.clone(), count: w.count })
+        }
+    }
+    top
+}
+
+/// Where one of the wordings starts, as whole words in order and with no break inside.
+pub fn find_any(words: Vec<str>, any: Vec<Vec<str>>) -> Option<u64> {
+    for i in 0..words.len() {
+        for one in any {
+            if one.len() > 0 && i + one.len() <= words.len() {
+                let same = true
+                for k in 0..one.len() {
+                    if words[i + k] != one[k] {
+                        same = false
+                    }
+                }
+                if same {
+                    return .Some(i)
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn around(words: Vec<str>, at: u64) -> str {
+    let from = if at > AROUND { at - AROUND } else { 0 }
+    let to = std.num.min(at + AROUND + 1, words.len())
+    let out = ""
+    for i in from..to {
+        out.push(if words[i].is_empty() { " /" } else { " ${words[i]}" })
+    }
+    out.trim()
+}
+
+/// How many messages use any wording of the group, with examples spread from the oldest to the newest.
+pub fn group_report(messages: Vec<Message>, group: str) -> str {
+    let any: Vec<Vec<str>> = []
+    for one in group.split("|") {
+        any.push(words_of(one))
+    }
+    let hits: Vec<str> = []
+    for m in messages {
+        if find_any(m.words, any) is .Some(at) {
+            hits.push(around(m.words, at))
+        }
+    }
+    let out = "${hits.len()} messages: $group\n"
+    let shown = std.num.min(hits.len(), SAMPLES)
+    for i in 0..shown {
+        out.push("  - ${hits[i * hits.len() / shown]}\n")
+    }
+    out
+}
+
+priv fn day(at: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: at * 1000000000 })[0..10].clone()
+}
+
+pub fn report(h: History, groups: Vec<str>) -> str {
+    let from = h.messages[0].at
+    for m in h.messages {
+        from = std.num.min(from, m.at)
+    }
+    let out = "${h.messages.len()} typed messages since ${day(from)}: Claude Code ${h.claude}, Codex ${h.codex}\n\n"
+    if groups.is_empty() {
+        let least = std.num.max(3, h.messages.len() / 2000)
+        for w in ranked(wordings(h.messages, least), LISTED) {
+            out.push("${w.count} ${w.text}\n")
+        }
+    } else {
+        for g in groups {
+            out.push(group_report(h.messages, g))
+            out.push("\n")
+        }
+    }
+    out
+}
+
+priv fn read_from(path: str, source: Source) -> Vec<Message> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? {
+        return []
+    }
+    read_lines(std.Vec.into_str_lossy(std.sys.Fs.read(path)?), source)
+}
+
+pub fn read_history() -> History needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let claude = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
+    let codex = std.sys.Env.var("CODEX_HOME") ?? "$home/.codex"
+    let messages = read_from("$claude/history.jsonl", .Claude)?
+    let others = read_from("$codex/history.jsonl", .Codex)?
+    let h = History { claude: messages.len(), codex: others.len(), messages }
+    for m in others {
+        h.messages.push(m.clone())
+    }
+    h
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let h = read_history()?
+        if h.messages.is_empty() {
+            std.sys.Stdio.eprintln("No typed messages found in the history of Claude Code or Codex on this computer.")
+            return 1
+        }
+        std.sys.Stdio.write_out(report(h, std.os.args()))?
+        0
+    } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("Could not read $path")
+            1
+        },
+    }
+}

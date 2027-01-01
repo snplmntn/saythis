@@ -1,6 +1,6 @@
 ---
 name: say-this
-description: Shared meanings for 100 short engineering phrases (shift left, sweep for siblings, tracer bullet, coyote time and more). Use when the user says one of these phrases, or asks which phrase fits a problem they describe.
+description: Shared meanings for 100 short engineering phrases (shift left, sweep for siblings, tracer bullet, coyote time and more). Use when the user says one of these phrases, asks which phrase fits a problem they describe, or asks what they keep typing.
 ---
 
 # Say This
@@ -13,3 +13,5 @@ The user steers you with short phrases. [phrases.md](phrases.md) says what each 
 - When the phrase does not fit, say so in one sentence and name the one that does. Each entry has a "Not when" line.
 
 When they describe a problem and ask for the word, find it under "By what goes wrong" in phrases.md. Give one phrase, what it will do here, and the exact prompt to send.
+
+When they ask what they keep typing, or for an audit of their prompts, follow [audit.md](audit.md).

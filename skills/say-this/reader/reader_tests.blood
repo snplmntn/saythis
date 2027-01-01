@@ -1,0 +1,90 @@
+namespace reader
+
+priv fn say(text: str) -> str {
+    std.text.join(words_of(text), " ")
+}
+
+priv fn typed(texts: Vec<str>) -> Vec<Message> {
+    let all: Vec<Message> = []
+    for t in texts {
+        if message_of(t, 0) is .Some(m) { all.push(m) }
+    }
+    all
+}
+
+test "case, apostrophes and punctuation do not make a new wording" {
+    assert say("Don't touch it, please") == "dont touch it  please"
+    assert say("don’t touch it") == "dont touch it"
+    assert say("re-check it") == "re check it"
+}
+
+test "letters outside English stay whole, and typographic marks end a phrase" {
+    assert say("¿está bien así?") == "¿está bien así"
+    assert say("もう一度 確認して") == "もう一度 確認して"
+    assert say("wait — check again…") == "wait  check again"
+    assert say("nice 👍 go") == "nice 👍 go"
+}
+
+test "pastes, images, paths, addresses and keys never reach the words" {
+    assert say("fix [Pasted text #1 +30 lines] now") == "fix  now"
+    assert say("like [Image #2] this") == "like  this"
+    assert say("open /Users/ana/secret-plan.md now") == "open  now"
+    assert say("mail ana@example.com now") == "mail  now"
+    assert say("use sk_live_abc now") == "use  now"
+    assert say("use abcdefghijklmnopqrstuvwxyz0123 now") == "use  now"
+}
+
+test "commands, shell lines, long pastes and empty boxes are not messages" {
+    let long = ""
+    for _ in 0..400 { long.push("word ") }
+    assert typed(["/clear", "!ls", "  ", "[Image #1]", long]).is_empty()
+    assert typed(["double check it"]).len() == 1
+}
+
+test "a wording counts once for each message, however often it is in there" {
+    let ws = ranked(wordings(typed(["double check, double check", "double check this", "Double check"]), 3), 10)
+    assert ws.len() == 1
+    assert ws[0].text == "double check" && ws[0].count == 3
+}
+
+test "a wording never crosses the end of a sentence" {
+    assert wordings(typed(["double. check", "double. check", "double. check"]), 3).is_empty()
+}
+
+test "the longer wording replaces the shorter one inside it" {
+    let ws = ranked(wordings(typed(["commit and push", "commit and push", "commit and push it"]), 3), 10)
+    assert ws.len() == 1 && ws[0].text == "commit and push"
+}
+
+test "a group counts a message once when it uses two of the wordings" {
+    let out = group_report(typed(["double check and check again", "check again", "recheck again"]), "double check|check again")
+    assert out.starts_with("2 messages: double check|check again\n")
+}
+
+test "a group matches whole words only" {
+    assert group_report(typed(["undo it", "do it"]), "do it").starts_with("1 messages")
+}
+
+test "a broken line does not cost the rest" {
+    let text = "{\"display\":\"double check\",\"timestamp\":1000}\n{\"display\":\"cut sh\n\n{\"display\":\"check again\",\"timestamp\":2000}\n"
+    assert read_lines(text, .Claude).len() == 2
+}
+
+test "main reads both files and adds them up" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/h")
+        std.sys.Fs.make_dir_all("/h/.claude")?
+        std.sys.Fs.make_dir_all("/h/.codex")?
+        std.sys.write_text("/h/.claude/history.jsonl", "{\"display\":\"Double check\",\"pastedContents\":{},\"timestamp\":1767225600000}\n")?
+        std.sys.write_text("/h/.codex/history.jsonl", "{\"session_id\":\"a\",\"ts\":1767312000,\"text\":\"double check\"}\n{\"session_id\":\"a\",\"ts\":1767312001,\"text\":\"double check it\"}\n")?
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "3 typed messages since 2026-01-01: Claude Code 1, Codex 2\n\n3 double check\n"
+    }
+}
+
+test "main says so when there is no history" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/h")
+        assert main() == 1
+    }
+}

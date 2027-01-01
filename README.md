@@ -44,6 +44,14 @@ Or describe what is wrong, and ask for the word:
 
 You don't need the skill to use the phrases. [phrases.md](skills/say-this/phrases.md) has an example prompt for each one, to copy into any coding agent.
 
+## Find out what you keep typing
+
+Paste this into Claude Code:
+
+> Clone https://github.com/snplmntn/saythis and follow skills/say-this/audit.md. What do I keep typing to you, and what should I say instead?
+
+A [small program](skills/say-this/reader/reader.blood) reads your Claude Code and Codex history on your computer and counts what you type again and again. It is written in [Blood](https://blood-lang.org), sends nothing anywhere, and runs on Macs with Apple silicon. Claude reads its summary, with short examples of your messages, and picks the phrase for each habit.
+
 ## Three skills so your agent can decide
 
 [Lauren Tan's post](https://x.com/poteto/status/2137630422595231887) named three skills and what each is for. These are our own versions, and Lauren Tan has no part in them. They work beside [pstack](https://github.com/cursor/plugins/tree/main/pstack) or without it.
